@@ -294,6 +294,27 @@ def _pick_windows_exe(launch: SteamLaunchMap) -> str | None:
     return None
 
 
+def de_launcher_name(executable: str) -> str:
+    """Turn a launcher executable name into the one Discord counts.
+
+    Discord reports a launcher process but does not credit it toward a quest,
+    so a faked ``MarathonLauncher.exe`` is detected and never progresses.
+    ``MarathonLauncher.exe`` -> ``Marathon.exe``.
+    """
+    path = executable.replace("\\", "/")
+    folder, _, base = path.rpartition("/")
+    lowered = base.lower()
+    if "launcher" not in lowered:
+        return path
+    for suffix in ("launcher.exe", "launcher64.exe", "launcher_x64.exe"):
+        if lowered.endswith(suffix):
+            stem = base[: len(base) - len(suffix)]
+            if stem:
+                fixed = f"{stem}.exe"
+                return f"{folder}/{fixed}" if folder else fixed
+    return path
+
+
 def fetch_steam_app_info(appid: int) -> SteamAppInfo | None:
     """Fetch app info from SteamCMD API. Returns dict or None on failure."""
     url = f"{config.STEAMCMD_API_URL}/{appid}"
@@ -316,7 +337,14 @@ def fetch_steam_app_info(appid: int) -> SteamAppInfo | None:
 
         depots = cast(dict[str, Any], app_data.get("depots", {}))
         depot_id = next((key for key in depots.keys() if key.isdigit()), None)
-        return {"name": name, "installdir": installdir, "executable": executable, "depot_id": depot_id}
+        return {
+            "name": name,
+            "installdir": installdir,
+            # SteamCMD only publishes the launcher; Discord skips launchers
+            # for quest credit, so the faked process must use the real name.
+            "executable": de_launcher_name(executable),
+            "depot_id": depot_id,
+        }
 
     except NetworkError as e:
         print_color(f"[!] SteamCMD API error: {e}", Colors.YELLOW)

@@ -18,6 +18,8 @@ from .errors import NetworkError, DatabaseLoadError
 class ExecutableEntry(TypedDict, total=False):
     os: str
     name: str
+    is_launcher: bool
+    arguments: str
 
 
 class SkuEntry(TypedDict, total=False):
@@ -93,10 +95,26 @@ class DiscordGamesDB:
         return merged[:config.MAX_SEARCH_RESULTS]
 
     # ── executable helpers ────────────────────────────────────────────────────
+    # Discord ignores launcher processes: it reports the real game, not the
+    # launcher that started it. A faked process with one of these names is
+    # detected as "running" but never counts toward a quest.
     _SKIP_EXE_PATTERNS = [
         '_be.exe', '_eac.exe', 'launcher', 'unins',
         'crash', 'report', 'update', 'setup', 'install',
     ]
+
+    @staticmethod
+    def _is_launcher_exe(exe: dict) -> bool:
+        """True when Discord marks this executable as a launcher.
+
+        Discord's own ``is_launcher`` flag is authoritative, but a lot of
+        launchers are only recognisable by name (``MarathonLauncher.exe``).
+        Both are checked.
+        """
+        if exe.get('is_launcher'):
+            return True
+        name = str(exe.get('name', '')).lower()
+        return 'launcher' in name
 
     def _filter_win32_exes(self, game: GameRecord, skip_patterns: bool = True) -> list[str]:
         result: list[str] = []
@@ -110,6 +128,8 @@ class DiscordGamesDB:
             name = name.replace('\\', '/')
             if not name or name in seen:
                 continue
+            if skip_patterns and self._is_launcher_exe(exe):
+                continue
             if skip_patterns and any(p in name.lower() for p in self._SKIP_EXE_PATTERNS):
                 continue
             seen.add(name)
@@ -119,6 +139,30 @@ class DiscordGamesDB:
     def get_win32_executable(self, game: GameRecord) -> str | None:
         candidates = self._filter_win32_exes(game, skip_patterns=True)
         return candidates[0] if candidates else None
+
+    def get_game_executable(self, game: GameRecord) -> str | None:
+        """Best process name for quest progress.
+
+        Prefers executables Discord does not flag as launchers. Launcher
+        processes are detected by Discord but do not count toward quests, so
+        they are only used when the game publishes nothing else.
+        """
+        fallback: str | None = None
+        for exe in game.get('executables', []):
+            if exe.get('os') != 'win32':
+                continue
+            name = exe.get('name', '')
+            if name.startswith('>'):
+                name = name[1:]
+            name = name.replace('\\', '/')
+            if not name:
+                continue
+            if fallback is None:
+                fallback = name
+            if self._is_launcher_exe(exe):
+                continue
+            return name
+        return fallback
 
     def get_all_executables(self, game: GameRecord) -> list[str]:
         return self._filter_win32_exes(game, skip_patterns=False)
@@ -191,7 +235,7 @@ def _pick_discord_game(db: DiscordGamesDB, query: str) -> GameRecord | None:
 
 def _resolve_discord_exe(db: DiscordGamesDB, game: GameRecord) -> str | None:
     """Return the primary exe, prompting the user if none found."""
-    exe_name = db.get_win32_executable(game)
+    exe_name = db.get_game_executable(game)
     if exe_name:
         return exe_name
     print_color("\n[ERROR] No Windows executable found for this game", Colors.RED)
@@ -261,6 +305,9 @@ def database_mode(db: DiscordGamesDB, faker: GameFaker) -> None:
             if len(all_exes) > 3:
                 print(f"  {Colors.GRAY}(+{len(all_exes) - 3} more executables available){Colors.RESET}")
         print(f"  Path: {Colors.GRAY}{faker.chosen_path / config.FAKE_EXE_DIR / exe_name}{Colors.RESET}")
+        if 'launcher' in exe_name.lower():
+            print(f"  {Colors.YELLOW}[!] Discord detects launcher processes but does NOT credit them{Colors.RESET}")
+            print(f"  {Colors.YELLOW}    toward quests - this game may not progress.{Colors.RESET}")
 
         if not ask_confirm():
             print_color("\n[!] Operation cancelled", Colors.YELLOW)

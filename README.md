@@ -86,6 +86,8 @@ Current entries: Comet, Opera GX, Chrome, Discord Quest Helper, Firefox, GearUP.
 
 **No-Process-Name Games** are detected automatically. If Discord publishes no executable for a game, option 1 says so and hands you to Steam Quest Mode with the correct Steam app id already filled in.
 
+**Launchers never count.** Discord reports a running launcher but does not credit it toward a quest. This is why a faked `MarathonLauncher.exe` shows as detected yet the bar never moves, while `Marathon.exe` in the same folder works. The tool always picks a non-launcher executable when the game publishes one, and Steam Quest Mode rewrites launcher names from SteamCMD (`MarathonLauncher.exe` becomes `Marathon.exe`).
+
 **Backup Database** falls back to a GitHub archive if Discord's API is unavailable, so the tool keeps working even when the primary source is down.
 
 **Manual Mode** supports custom executable names if you need to spoof something not in the database.
